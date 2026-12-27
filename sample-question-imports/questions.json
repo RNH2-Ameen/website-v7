@@ -1,0 +1,30 @@
+[
+  {
+    "type": "mcq",
+    "prompt": "A series RC low-pass circuit has R = 1 kΩ and C = 1 μF. Which is the closest cutoff frequency?",
+    "options": [
+      "15.9 Hz",
+      "159 Hz",
+      "1.59 kHz",
+      "15.9 kHz"
+    ],
+    "answer": "B",
+    "topic": "Analog circuits",
+    "level": "Medium",
+    "explain": "f_c = 1/(2πRC) ≈ 159 Hz."
+  },
+  {
+    "type": "mcq",
+    "prompt": "Which logic gate is HIGH only when its two inputs differ?",
+    "options": [
+      "AND",
+      "XNOR",
+      "XOR",
+      "NOR"
+    ],
+    "answer": "C",
+    "topic": "Digital logic",
+    "level": "Easy",
+    "explain": "XOR is HIGH when A and B have different logic values."
+  }
+]
