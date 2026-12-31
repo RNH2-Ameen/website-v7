@@ -1,4 +1,5 @@
 import {env} from "cloudflare:workers";
+import {verifyQuizmasterSession} from "../../../lib/quizmaster-auth";
 import {bank,defaults} from "../../../lib/bank";
 import {questionsFromCSV} from "../../../lib/question-csv";
 import {advancementIds,eligibility,ranked,validTimerMinutes,questionDeadline,type ScoreState,type Team,type RuleMode,type Basis} from "../../../lib/competition";
@@ -9,8 +10,8 @@ const db=()=>{if(!env.DB)throw Error("Database unavailable");return env.DB};
 const event=()=>db().prepare("SELECT * FROM event WHERE id=1").first<any>();
 const codeFor=()=>Array.from(crypto.getRandomValues(new Uint8Array(10)),x=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x%32]).join("");
 const marker="__question_marks__";
-const identity=(r:Request)=>r.headers.get("oai-authenticated-user-id");
-const hasOwner=(r:Request,row:any)=>!!identity(r)&&identity(r)===row.owner;
+const identity=(r:Request)=>verifyQuizmasterSession(r,env.QUIZMASTER_SESSION_SECRET);
+const hasOwner=async(r:Request,row:any)=>{const uid=await identity(r);return !!uid&&uid===row.owner};
 const slot=(s:ScoreState,r:number,q:number)=>s.run+":r"+r+":q"+String(q).padStart(3,"0");
 const bounds=(s:ScoreState)=>[s.run+":",s.run+";"];
 const getState=(row:any):ScoreState=>{
@@ -46,8 +47,8 @@ async function currentQuestion(row:any,s:ScoreState,includeAnswer=false){
 }
 const validMark=(v:any)=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=100000&&Math.abs(v*100-Math.round(v*100))<1e-6;
 export async function GET(req:Request){try{
- const row=await event();if(!row){const s=getState({state:"{}"});return response({initialized:false,canClaim:!!identity(req),now:Date.now(),...s,teams:[]})}
- const s=getState(row),view=new URL(req.url).searchParams.get("view")||"board",admin=hasOwner(req,row);
+ const row=await event();if(!row){const s=getState({state:"{}"});return response({initialized:false,canClaim:!!(await identity(req)),now:Date.now(),...s,teams:[]})}
+ const s=getState(row),view=new URL(req.url).searchParams.get("view")||"board",admin=await hasOwner(req,row);
  const base={initialized:true,admin,now:Date.now(),...s};
  if(view==="volunteer"){const team=await byCode(req);return response({...base,team:team?{...team,...await myScores(team.id,s)}:null})}
  const setup=readSetup(row),display={leaderCount:setup.leaderCount,logoKey:setup.logoKey};
@@ -55,11 +56,12 @@ export async function GET(req:Request){try{
  return response({...base,...display,currentQuestion:await currentQuestion(row,s),teams:await board(s)});
 }catch(e){console.error(e);return response({error:"Unable to load standings. Please retry."},500)}}
 export async function POST(req:Request){try{
- const b=await req.json() as any;const row=await event(),uid=identity(req);
- if(b.action==="claim"){if(!uid)return response({error:"Sign in with the quizmaster account first."},403);if(row)return response({error:"Quizmaster already initialized."},409);
- const s=getState({state:"{}"});await db().prepare("INSERT OR IGNORE INTO event(id,owner,state,version) VALUES(1,?,?,0)").bind(uid,JSON.stringify({rounds:defaults,round:0,phase:"lobby",registrationOpen:false,scoreboardV3:s})).run();return response({ok:true})}
+ const origin=req.headers.get("Origin");if(origin&&origin!==new URL(req.url).origin)return response({error:"Invalid request origin."},403);
+ const b=await req.json() as any;const row=await event(),uid=await identity(req);
+ if(b.action==="claim"){if(!uid)return response({error:"Sign in with the quizmaster password first."},403);if(row)return response({error:"Quizmaster already initialized."},409);
+ const s=getState({state:"{}"});await db().prepare("INSERT OR IGNORE INTO event(id,owner,state,version) VALUES(1,?,?,0)").bind("quizmaster",JSON.stringify({rounds:defaults,round:0,phase:"lobby",registrationOpen:false,scoreboardV3:s})).run();return response({ok:true})}
  if(!row)return response({error:"The quizmaster has not initialized the competition."},409);
- const s=getState(row),admin=hasOwner(req,row);
+ const s=getState(row),admin=uid==="quizmaster"&&row.owner==="quizmaster";
  if(b.action==="join"){const team=await byCode(req);if(!team)return response({error:"Invalid table code."},403);await db().prepare("UPDATE teams SET joined=1 WHERE id=?").bind(team.id).run();return response({ok:true,team})}
  if(b.action==="score"){
  if(b.run!==s.run)return response({error:"The competition changed. Refresh before saving."},409);
